@@ -451,6 +451,32 @@ function inventory(P) {
   return items;
 }
 
+// Hides the part of a placed mesh that stands where the stadium brought in stands, in place: each of
+// its triangles there gets all three corners on one point, so nothing of it is drawn (the index
+// buffer keeps its size). Before 0.4.20 a piece of the other arena that reached into the new stands
+// went whole, and Wasteland's scenery, a few giant combined pieces (rocks, junk, pipes, 25000 units
+// across), lost far more than stood in the way. Only for a mesh no other piece of this package uses
+// (cutting it would cut them too), and only when most of it stays; returns true when cut.
+function cutAway(P, it, fp, uses) {
+  if (!fp || !it.ref || (uses.get(it.ref) || 0) !== 1) return false;
+  const w = worldShape(P, it);
+  const s = P.shapes && P.shapes.get(it.ref);
+  if (!w || !s || !s.idxAt) return false;
+  const inside = (i) => fp.has(w.pos[i * 3], w.pos[i * 3 + 1], w.pos[i * 3 + 2], undefined, CLASH_ABOVE);
+  const cut = [];
+  for (let t = 0; t < w.idx.length; t += 3) {
+    const a = w.idx[t], b = w.idx[t + 1], c = w.idx[t + 2];
+    const mx = (w.pos[a * 3] + w.pos[b * 3] + w.pos[c * 3]) / 3, my = (w.pos[a * 3 + 1] + w.pos[b * 3 + 1] + w.pos[c * 3 + 1]) / 3, mz = (w.pos[a * 3 + 2] + w.pos[b * 3 + 2] + w.pos[c * 3 + 2]) / 3;
+    if (inside(a) || inside(b) || inside(c) || fp.has(mx, my, mz, undefined, CLASH_ABOVE)) cut.push(t);
+  }
+  if (!cut.length || cut.length * 3 > w.idx.length * CUT_MOST) return false;
+  const d = P.obj(P.t.exports[it.ref - 1]);
+  const write = (k, v) => (s.idxSize === 2 ? d.writeUInt16LE(v, s.idxAt + k * 2) : d.writeUInt32LE(v, s.idxAt + k * 4));
+  for (const t of cut) { write(t + 1, w.idx[t]); write(t + 2, w.idx[t]); }
+  return true;
+}
+const CUT_MOST = 0.75; // a piece more than three quarters in the way goes whole
+
 // The real shape of a placed mesh, in world space: { pos, idx }, or null when it cannot be read.
 function worldShape(P, it) {
   if (!it.ref || it.ref <= 0 || !it.xf) return null;
@@ -606,6 +632,7 @@ function clashes(it, fp) {
   return fp.has(it.box.c.x, it.box.c.y, it.box.c.z, undefined, CLASH_ABOVE);
 }
 const CLASH_ABOVE = 300;
+
 const CEILING = 2150; // the pitch's ceiling is at 2044
 // Does the stadium brought in have a floor on the pitch (both halves, at the floor's height)?
 const newFloor = (fp) => !!fp && [[0, 2500], [0, -2500], [2000, 0], [-2000, 0]].every(([x, y]) => fp.has(x, y, 10, 100, 100));
@@ -665,8 +692,11 @@ function keepSide(P, side, { clear = null, own = null, gameplay = side === 'stad
   const stats = { kept: 0, hidden: 0 };
   if (!own && side !== 'empty') own = footprint([P]);
   if (Array.isArray(clear)) clear = clear.length ? boxFootprint(clear) : null;
-  for (const it of inventory(P)) {
-    let keep;
+  const items = inventory(P);
+  const uses = new Map();
+  for (const it of items) if (it.ref) uses.set(it.ref, (uses.get(it.ref) || 0) + 1);
+  for (const it of items) {
+    let keep, cut = false;
     const cls = it.kind === 'actor' ? it.cls : '';
     if (side === 'empty') keep = false; // a part that must load nothing
     // (a DecalBlockingActor is the pitch's floor as the game feels it: never seen (HiddenGame in all
@@ -702,7 +732,11 @@ function keepSide(P, side, { clear = null, own = null, gameplay = side === 'stad
       // stadium's outline went too, and arenas lost trees and scenery that stood in nobody's way),
       // but where the new stadium really stands, nothing of this arena may stand.
       const pitch = onField(it) && !atmosphere(it) && g.c.z + g.e.z <= CEILING;
-      keep = ground || (pitch ? !replaced(it, clear) : !inStadium(it, own) && !(onField(it) && stadiumNamed(it)) && !clashes(it, clear));
+      const notOwnStadium = !inStadium(it, own) && !(onField(it) && stadiumNamed(it));
+      keep = ground || (pitch ? !replaced(it, clear) : notOwnStadium && !clashes(it, clear));
+      // (a piece in the way of the new stands loses only the part of it that is in the way)
+      // (one whose mesh other pieces use too cannot be cut, and goes whole)
+      if (!keep && !ground && !pitch && notOwnStadium && cutAway(P, it, clear, uses)) { keep = cut = true; stats.cut = (stats.cut || 0) + 1; }
       // ground that runs under the pitch often has this arena's own pitch painted on it, at the same
       // height as the new one: lowered a little, the new pitch is always drawn on top
       if (keep && ground && Math.abs(g.c.x) - g.e.x < 4096 && Math.abs(g.c.y) - g.e.y < 5120 && g.c.z + g.e.z > -20) {
@@ -712,7 +746,7 @@ function keepSide(P, side, { clear = null, own = null, gameplay = side === 'stad
     if (!keep) it.hide(keepActors);
     else if (unlit && it.unlight) { const done = it.unlight(); stats[done ? 'unlit' : 'lit'] = (stats[done ? 'unlit' : 'lit'] || 0) + 1; }
     stats[keep ? 'kept' : 'hidden']++;
-    if (log) log.push({ what: it.kind === 'actor' ? it.cls : it.kind, name: it.mesh || it.name, group: it.group || '', x: it.box ? Math.round(it.box.c.x) : null, y: it.box ? Math.round(it.box.c.y) : null, w: it.box ? Math.round(it.box.e.x) : null, h: it.box ? Math.round(it.box.e.y) : null, z: it.box ? Math.round(it.box.c.z) : null, d: it.box ? Math.round(it.box.e.z) : null, kept: keep });
+    if (log) log.push({ what: it.kind === 'actor' ? it.cls : it.kind, name: it.mesh || it.name, group: it.group || '', x: it.box ? Math.round(it.box.c.x) : null, y: it.box ? Math.round(it.box.c.y) : null, w: it.box ? Math.round(it.box.e.x) : null, h: it.box ? Math.round(it.box.e.y) : null, z: it.box ? Math.round(it.box.c.z) : null, d: it.box ? Math.round(it.box.e.z) : null, kept: keep, ...(cut ? { cut } : {}) });
   }
   // the place's fog starts past the stadium brought in
   if (side === 'surroundings' && clear) {

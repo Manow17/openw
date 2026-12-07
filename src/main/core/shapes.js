@@ -13,8 +13,9 @@
 
 /* ---------- mesh shapes ---------- */
 
-// The first level of detail of a StaticMesh: { pos: Float32Array (x y z ...), idx: Uint32Array }
-// or null. d: the export's bytes, start: where its properties end (its bounds come next).
+// The first level of detail of a StaticMesh: { pos: Float32Array (x y z ...), idx: Uint32Array,
+// idxAt: where the index buffer's first index is in d, idxSize: 2 or 4 bytes } or null. d: the
+// export's bytes, start: where its properties end (its bounds come next).
 function meshShape(d, start) {
   if (!d || start < 0 || start + 28 > d.length) return null;
   const c = [d.readFloatLE(start), d.readFloatLE(start + 4), d.readFloatLE(start + 8)];
@@ -47,7 +48,7 @@ function meshShape(d, start) {
         idx[i] = v;
       }
       // the triangles use the positions up to the last one
-      if (good && top >= n * 0.9 - 1) return { pos, idx };
+      if (good && top >= n * 0.9 - 1) return { pos, idx, idxAt: q + 8, idxSize: es };
     }
     return null; // positions without triangles: not a shape this can read
   }

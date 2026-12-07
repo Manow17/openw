@@ -246,8 +246,9 @@ function mergePlan(stadium, place, all = [], info = null) {
 // when the place keeps its own pitch floor (what the ball's ground indicator is drawn on) and every
 // part of a stadium piece (all the grass blades) keeps only its own baked light; 8 since 0.4.19, when
 // the stadium files holding the most of it come first (Forbidden Temple's stands) and the place's fog
-// starts past the stadium.
-const MERGE_REV = 8;
+// starts past the stadium; 9 since 0.4.20, when a piece of the other arena only partly in the way of
+// the new stands loses only that part (Wasteland's giant combined rocks and junk went whole).
+const MERGE_REV = 9;
 // A merge op built with older rules (more than the stadium could come along): to be built again.
 const oldMerge = (op) => !!op && op.kind === 'build' && (op.rev || 0) < MERGE_REV;
 

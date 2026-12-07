@@ -964,7 +964,7 @@ function makeEngine(cooked, running = { value: false }) {
       // (and its grass goes with its floor: Forbidden Temple's grass comes with its own floor)
       [['CHN_Stadium_Field.upk'], ['Woods_Night_P.upk'], ['Woods_Field_Ground', 'GroundMeshCollector0'], ['Woods_Dawn_Trees_01', 'Woods_Dawn_Trees_17', 'Tree_Small_001', 'Woods_Field_Walls_Hexes']],
     ];
-    let checked = 0;
+    let checked = 0, cuts = 0;
     for (const [sFiles, pFiles, gone, stay] of pairs) {
       if (![...sFiles, ...pFiles].every((f) => fs.existsSync(path.join(real, f)))) continue;
       const sFp = footprint(sFiles), pFp = footprint(pFiles);
@@ -989,6 +989,16 @@ function makeEngine(cooked, running = { value: false }) {
           // stadium brings none (its pitch: on the field, nothing over the ceiling)
           const pitch = Math.abs(it.box.c.x) + it.box.e.x * 0.5 <= 5600 && Math.abs(it.box.c.y) + it.box.e.y * 0.5 <= 7000 && it.box.c.z + it.box.e.z <= 2150;
           if (pitch) return;
+          // (a piece only partly in the way is cut: what is left of it stands outside)
+          if (log[i].cut) {
+            const d = B.obj(B.t.exports[it.ref - 1]);
+            const left = shapes.meshShape(d, mapbuild.tagged(B, d).end);
+            const idx = left.idx.filter((v, k, a) => { const t = k - (k % 3); return !(a[t] === a[t + 1] && a[t] === a[t + 2]); });
+            assert.ok(idx.length > 0 && idx.length < left.idx.length, `${file}: ${name} cut`);
+            assert.ok(sFp.share(shapes.place(left, it.xf), Uint32Array.from(idx), { above: 300 }).share < 0.05, `${file}: what is left of ${name} stands in the new stadium`);
+            cuts++;
+            return;
+          }
           assert.ok(!mapbuild.clashes(it, sFp), `${file}: ${name} stands in the new stadium`);
           assert.ok(!mapbuild.inStadium(it, pFp), `${file}: ${name} of its own stadium stayed`);
         });
@@ -999,6 +1009,7 @@ function makeEngine(cooked, running = { value: false }) {
       checked++;
     }
     assert.ok(checked >= 2, `${checked} pairs checked`);
+    console.log(`        ${cuts} pieces of the other arenas cut where the new stands stand`);
   }, !real);
 
   test('the place’s fog starts past the stadium brought in, so the stadium stands in none of it', () => {
