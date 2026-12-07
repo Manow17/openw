@@ -766,7 +766,7 @@ function makeEngine(cooked, running = { value: false }) {
         if (log[i].kept) assert.strictEqual(now.mesh, it.mesh, `${file}: ${it.name} changed`);
         else { assert.ok(!now.mesh, `${file}: ${it.name} still shows ${it.mesh}`); hidden++; }
       });
-      if (file === 'Woods_Night_P.upk') assert.ok(hidden >= 2, `${hidden} hidden in place`);
+      if (file === 'Woods_Night_P.upk') assert.ok(hidden >= 1, `${hidden} hidden in place`);
       checked++;
     }
     assert.ok(checked >= 1, `${checked} maps checked`);
@@ -955,6 +955,7 @@ function makeEngine(cooked, running = { value: false }) {
       if (![...sFiles, ...pFiles].every((f) => fs.existsSync(path.join(real, f)))) continue;
       const sFp = footprint(sFiles), pFp = footprint(pFiles);
       const kept = new Set(), hidden = new Set();
+      let floors = 0;
       for (const file of pFiles) {
         const A = open(file), B = open(file);
         if (!A) continue;
@@ -962,6 +963,10 @@ function makeEngine(cooked, running = { value: false }) {
         mapbuild.keepSide(B, 'surroundings', { own: pFp, clear: sFp, gameplay: file === pFiles[0], part: file !== pFiles[0], lights: true }, log);
         items.forEach((it, i) => {
           const name = it.mesh || it.name;
+          // its pitch floor as the game feels it (a DecalBlockingActor, never seen, often the same mesh as
+          // the grass seen over it) always stays: the ball lands on it and its ground indicator is drawn on
+          // it (before 0.4.18 the indicator was gone). The grass seen over it still goes.
+          if (/^DecalBlocking/.test(it.cls || '')) { if (file === pFiles[0]) { assert.ok(log[i].kept, `${file}: its pitch floor ${it.name} went`); floors++; } return; }
           (log[i].kept ? kept : hidden).add(name);
           if (!log[i].kept || !it.box || (it.kind === 'actor' && !it.mesh)) return;
           if (mapbuild.rules.isGround(it) || mapbuild.rules.underlay(it) || mapbuild.rules.atmosphere(it)) return;
@@ -976,6 +981,7 @@ function makeEngine(cooked, running = { value: false }) {
       }
       for (const n of gone) assert.ok(hidden.has(n) && !kept.has(n), `${pFiles[0]}: ${n} should go`);
       for (const n of stay) assert.ok(kept.has(n), `${pFiles[0]}: ${n} should stay`);
+      if (/^(Farm_GRS|Park|Woods_Night)_P/.test(pFiles[0])) assert.ok(floors >= 1, `${pFiles[0]}: no pitch floor checked`);
       checked++;
     }
     assert.ok(checked >= 2, `${checked} pairs checked`);

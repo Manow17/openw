@@ -236,6 +236,25 @@ function channelsOf(P, cd) {
   return sub ? sub.props.filter((p) => p.type === 'BoolProperty' && value[p.at - 1]).map((p) => p.name) : null;
 }
 
+// Unlights every component of an actor (not its lights): before 0.4.18 only an actor's mesh
+// component was, and the hundreds of blades of a pitch's grass actor were not. True when any was.
+function unlightParts(P, d, r) {
+  const comps = prop(r, 'Components');
+  const refs = new Set();
+  if (comps && comps.type === 'ArrayProperty') {
+    const n = d.readInt32LE(comps.at);
+    for (let k = 0; k < n && comps.at + 8 + k * 4 <= d.length; k++) refs.add(d.readInt32LE(comps.at + 4 + k * 4));
+  }
+  const smc = prop(r, 'StaticMeshComponent');
+  if (smc && smc.type === 'ObjectProperty') refs.add(d.readInt32LE(smc.at));
+  let done = false;
+  for (const ci of refs) {
+    if (ci <= 0 || ci > P.t.exports.length || /LightComponent$/.test(P.t.exports[ci - 1].cls)) continue;
+    if (unlight(P, P.obj(P.t.exports[ci - 1]))) done = true;
+  }
+  return done;
+}
+
 /* ---------- online ---------- */
 
 // In an online match (a private match too) the game's server loads the arena's own main map and
@@ -358,6 +377,8 @@ function inventory(P) {
     };
     const item = { kind: 'actor', cls: actor.cls, name: actor.name, box: loc ? { c: loc, e: { x: 0, y: 0, z: 0 } } : null, known: !!loc, hide };
     item.shape = shape;
+    // every component of it (the grass over a pitch is hundreds of them)
+    item.unlight = () => unlightParts(P, d, r);
     // a mesh placed on its own (StaticMeshActor, InterpActor, ...): which mesh, and where, so it is
     // judged by what it is
     const comp = prop(r, 'StaticMeshComponent');
@@ -366,7 +387,7 @@ function inventory(P) {
       const sm = prop(tagged(P, cd), 'StaticMesh');
       const obj = sm && sm.type === 'ObjectProperty' ? cd.readInt32LE(sm.at) : 0;
       if (obj) {
-        Object.assign(item, { mesh: named(obj).name, group: named(obj).group, ref: obj, xf: transform(d, r, 'Location', 'DrawScale3D', 'DrawScale'), unlight: () => unlight(P, cd), channels: () => channelsOf(P, cd) });
+        Object.assign(item, { mesh: named(obj).name, group: named(obj).group, ref: obj, xf: transform(d, r, 'Location', 'DrawScale3D', 'DrawScale'), channels: () => channelsOf(P, cd) });
         const local = meshBounds(P, obj, cache);
         if (local) {
           // a property that is not written has its default: an actor with no Location is at the centre
@@ -602,8 +623,11 @@ function keepSide(P, side, { clear = null, own = null, gameplay = side === 'stad
     let keep;
     const cls = it.kind === 'actor' ? it.cls : '';
     if (side === 'empty') keep = false; // a part that must load nothing
-    // (a DecalBlockingActor holding the pitch floor is a piece of the pitch, not gameplay)
-    else if (GAMEPLAY.test(cls) && !(it.mesh && /^DecalBlocking/.test(cls))) keep = gameplay;
+    // (a DecalBlockingActor is the pitch's floor as the game feels it: never seen (HiddenGame in all
+    // 65 arena files), it is what the ball and cars land on and what the ball's ground indicator is
+    // drawn on. It is gameplay: the place keeps its own, exactly as alone. Before 0.4.18 it went with
+    // the pitch when a stadium came, and the ball's indicator was gone.)
+    else if (GAMEPLAY.test(cls)) keep = gameplay;
     else if (helper(it)) keep = gameplay; // boost pad meshes and helper shapes come with the gameplay
     else if (LIGHTS.test(cls)) keep = keepLights;
     else if (ATMOSPHERE.test(cls)) keep = side === 'surroundings';

@@ -237,8 +237,10 @@ function mergePlan(stadium, place, all = [], info = null) {
 // baked into it (no lamp of the other arena lights it live) and the other arena loses only its own
 // stadium, its pitch where the new one brings a piece, and what stands in the stadium that loads;
 // 6 since 0.4.17, when the other arena's main map keeps every actor in its level (what a hidden one
-// shows is emptied instead), since online matches crashed on actors the server sends.
-const MERGE_REV = 6;
+// shows is emptied instead), since online matches crashed on actors the server sends; 7 since 0.4.18,
+// when the place keeps its own pitch floor (what the ball's ground indicator is drawn on) and every
+// part of a stadium piece (all the grass blades) keeps only its own baked light.
+const MERGE_REV = 7;
 // A merge op built with older rules (more than the stadium could come along): to be built again.
 const oldMerge = (op) => !!op && op.kind === 'build' && (op.rev || 0) < MERGE_REV;
 
