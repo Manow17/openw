@@ -161,12 +161,17 @@ function mergePlan(stadium, place, all = [], info = null) {
   let cFiles = sFiles;
   const outsideOf = (from, extra = {}) => ({ ...base, from, side: 'surroundings', ownFiles: pFiles, clearFiles: cFiles, gameplay: false, lights: true, part: from !== place.file, ...extra });
 
-  // where the stadium arena's stadium is: its stadium file first (newer arenas keep the stands
-  // there), its main map, and parts that hold some of it (Champions Field's upper ring is in CS_OOB2)
+  // where the stadium arena's stadium is: its stadium file first (its pitch), then its main map and
+  // the parts that hold some of it (Champions Field's upper ring is in CS_OOB2), those holding the most
+  // of it first: when not all fit, the stands come before a few paths around them (since 0.4.19:
+  // Forbidden Temple's main map took the place of the file with all its stands)
+  const size = (file) => (info && info.stadiumSizes ? info.stadiumSizes.get(file.toLowerCase()) || 0 : 0);
   const sources = [
     ...(stadium.field ? [stadium.field] : []),
-    ...(holds(info && info.stadiumHolders, stadium.file, true) ? [stadium.file] : []),
-    ...stadium.parts.filter((p) => p.kind === 'surroundings' && holds(info && info.stadiumHolders, p.file, false)).map((p) => p.file),
+    ...[
+      ...(holds(info && info.stadiumHolders, stadium.file, true) ? [stadium.file] : []),
+      ...stadium.parts.filter((p) => p.kind === 'surroundings' && holds(info && info.stadiumHolders, p.file, false)).map((p) => p.file),
+    ].map((file, i) => ({ file, i })).sort((a, b) => size(b.file) - size(a.file) || a.i - b.i).map((x) => x.file),
   ];
   const pParts = place.parts;
   const slots = [...pParts.filter((p) => p.kind === 'field'), ...pParts.filter((p) => p.kind === 'audio')];
@@ -239,8 +244,10 @@ function mergePlan(stadium, place, all = [], info = null) {
 // 6 since 0.4.17, when the other arena's main map keeps every actor in its level (what a hidden one
 // shows is emptied instead), since online matches crashed on actors the server sends; 7 since 0.4.18,
 // when the place keeps its own pitch floor (what the ball's ground indicator is drawn on) and every
-// part of a stadium piece (all the grass blades) keeps only its own baked light.
-const MERGE_REV = 7;
+// part of a stadium piece (all the grass blades) keeps only its own baked light; 8 since 0.4.19, when
+// the stadium files holding the most of it come first (Forbidden Temple's stands) and the place's fog
+// starts past the stadium.
+const MERGE_REV = 8;
 // A merge op built with older rules (more than the stadium could come along): to be built again.
 const oldMerge = (op) => !!op && op.kind === 'build' && (op.rev || 0) < MERGE_REV;
 
@@ -258,7 +265,13 @@ function mergeInfo(stadium, place, open, mapbuild) {
   const footprint = (a) => { const fp = mapbuild.footprint([]); for (const f of arenaFiles(a)) { const pkg = open(f); if (pkg) mapbuild.footprint([pkg], fp); } return fp; };
   const withStadium = (files, fp) => new Set(files.filter((f) => { const pkg = open(f); return pkg && mapbuild.stadiumPieces(pkg, fp) > 0; }).map((f) => f.toLowerCase()));
   const sFp = footprint(stadium), pFp = footprint(place);
+  const sizes = new Map();
+  for (const f of [stadium.file, ...stadium.parts.filter((p) => p.kind === 'surroundings').map((p) => p.file)]) {
+    const pkg = open(f);
+    if (pkg) sizes.set(f.toLowerCase(), mapbuild.stadiumSize(pkg, sFp));
+  }
   return {
+    stadiumSizes: sizes,
     stadiumFiles: arenaFiles(stadium), placeFiles: arenaFiles(place),
     stadiumHolders: withStadium([stadium.file, ...stadium.parts.filter((p) => p.kind === 'surroundings').map((p) => p.file)], sFp),
     placeHolders: withStadium(place.parts.filter((p) => p.kind === 'surroundings').map((p) => p.file), pFp),

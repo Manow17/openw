@@ -198,6 +198,52 @@ function tagHeader(P, d, p) {
   return 24 + (p.type === 'StructProperty' || p.type === 'ByteProperty' ? 8 : 0) + (p.type === 'BoolProperty' ? 1 : 0);
 }
 
+/* ---------- fog ---------- */
+
+// An arena's fog covers everything far enough from the camera, and the camera is always over the
+// pitch: a stadium brought into another arena stood in that arena's fog (Wasteland's orange haze lay
+// over the far half of Forbidden Temple's pitch and stands). The place's fog now starts only past the
+// new stadium seen from the pitch (from the middle of a goal line or a side wall: as far as 95 in 100
+// of its spots, so one stray far piece does not count, and never closer than the far corner of the
+// pitch), so the stadium shows as clear as in its own arena and what lies beyond it as in the place.
+const PITCH_HALF = { x: 4096, y: 5120 };
+const FOG_REACH = { min: Math.ceil(Math.hypot(PITCH_HALF.x, PITCH_HALF.y * 2)), max: 20000 };
+function stadiumReach(fp) {
+  if (!fp || !fp.cells || !fp.cells.size) return 0;
+  const far = [];
+  for (const k of fp.cells.keys()) {
+    const x = Math.abs((Math.floor(k / 65536) - 32768 + 0.5) * fp.cell), y = Math.abs(((k % 65536) - 32768 + 0.5) * fp.cell);
+    far.push(Math.max(Math.hypot(x, y + PITCH_HALF.y), Math.hypot(x + PITCH_HALF.x, y)));
+  }
+  far.sort((a, b) => a - b);
+  const reach = far[Math.min(far.length - 1, Math.floor(far.length * 0.95))] + fp.cell;
+  return Math.ceil(Math.min(FOG_REACH.max, Math.max(FOG_REACH.min, reach)));
+}
+// Moves the start of every fog of a package out to `reach`, in place: its StartDistance, or, where it
+// has none written (it starts at the camera), its LightTerminatorAngle tag becomes one (a float the
+// same size; that angle only shades the fog's colour towards the sun). Returns { moved, left }.
+function pushFog(P, reach) {
+  const out = { moved: 0, left: 0 };
+  if (!(reach > 0)) return out;
+  const iStart = P.names.indexOf('StartDistance');
+  for (const e of P.t.exports) {
+    if (!/HeightFogComponent$/.test(e.cls)) continue;
+    const d = P.obj(e), r = tagged(P, d);
+    let sd = prop(r, 'StartDistance');
+    if (!sd || sd.type !== 'FloatProperty' || sd.size !== 4) {
+      const alt = prop(r, 'LightTerminatorAngle');
+      if (iStart < 0 || !alt || alt.type !== 'FloatProperty' || alt.size !== 4) { out.left++; continue; }
+      d.writeInt32LE(iStart, alt.at - 24);
+      d.writeInt32LE(0, alt.at - 20);
+      d.writeFloatLE(0, alt.at);
+      sd = alt;
+    }
+    if (d.readFloatLE(sd.at) < reach) d.writeFloatLE(reach, sd.at);
+    out.moved++;
+  }
+  return out;
+}
+
 /* ---------- lighting ---------- */
 
 // Most lamps of an arena are baked into its own map: each piece there carries the light that fell
@@ -668,6 +714,12 @@ function keepSide(P, side, { clear = null, own = null, gameplay = side === 'stad
     stats[keep ? 'kept' : 'hidden']++;
     if (log) log.push({ what: it.kind === 'actor' ? it.cls : it.kind, name: it.mesh || it.name, group: it.group || '', x: it.box ? Math.round(it.box.c.x) : null, y: it.box ? Math.round(it.box.c.y) : null, w: it.box ? Math.round(it.box.e.x) : null, h: it.box ? Math.round(it.box.e.y) : null, z: it.box ? Math.round(it.box.c.z) : null, d: it.box ? Math.round(it.box.e.z) : null, kept: keep });
   }
+  // the place's fog starts past the stadium brought in
+  if (side === 'surroundings' && clear) {
+    const fog = pushFog(P, stadiumReach(clear));
+    if (fog.moved) stats.fog = fog.moved;
+    if (fog.left) stats.fogLeft = fog.left;
+  }
   // weather that follows the camera (falling snow) can hang off any actor, WorldInfo included: a
   // stadium brought into another arena brings none of it
   if (side !== 'surroundings') {
@@ -686,6 +738,20 @@ function stadiumPieces(P, fp = null) {
   const f = fp || footprint([P]);
   return inventory(P).filter((it) => (it.kind !== 'actor' || it.mesh) && inStadium(it, f)).length;
 }
+// How much of the stadium a package holds: the outer surface of its stadium pieces' boxes (so the
+// file with the stands outweighs one with a few paths around them). When not every file of a stadium
+// fits, the ones holding the most of it come (before 0.4.19 Forbidden Temple's main map, with a few
+// paths, took the place of the file with all its stands).
+function stadiumSize(P, fp = null) {
+  const f = fp || footprint([P]);
+  let size = 0;
+  for (const it of inventory(P)) {
+    if ((it.kind === 'actor' && !it.mesh) || !it.box || !inStadium(it, f)) continue;
+    const { x, y, z } = it.box.e;
+    size += (x * y + x * z + y * z) / 1e6;
+  }
+  return size;
+}
 // Streaming level names a map loads (its part packages), as written in its name table.
 function partNames(P, partFiles) {
   const wanted = new Set(partFiles.map((f) => f.replace(/\.upk$/i, '').toLowerCase()));
@@ -700,5 +766,5 @@ function newFileName(seed, maxLen) {
 
 module.exports = {
   open, repack, zipChunks, keepSide, levelActors, partNames, newFileName, deflateChunk, tagged, inventory,
-  stadiumPieces, footprint, footprintOf, inStadium, sure, clashes, enclosed, rules: { isGround, underlay, atmosphere, terrainLike },
+  stadiumPieces, stadiumSize, stadiumReach, pushFog, footprint, footprintOf, inStadium, sure, clashes, enclosed, rules: { isGround, underlay, atmosphere, terrainLike },
 };

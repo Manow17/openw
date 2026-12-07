@@ -508,6 +508,20 @@ function makeEngine(cooked, running = { value: false }) {
     // a different pitch cannot be swapped whole
     assert.strictEqual(arenas.mergePlan(park, hoops, all).how, 'none');
     assert.strictEqual(arenas.mergePlan(park, park, all).how, 'none');
+    // when not every file of a stadium fits, those holding the most of it come: Forbidden Temple's stands
+    // file before its main map, which holds only a few paths (before 0.4.19 the main map came, and the
+    // stadium had no stands)
+    const temple = arena('chn_stadium_p', 'Forbidden Temple', ['CHN_Stadium_Field.upk', 'CHN_Stadium_OOB.upk', 'CHN_Stadium_VFX.upk']);
+    const pitched = arena('wasteland_grs_p', 'Wasteland (Pitched)', ['Wasteland_GRS_Field.upk', 'Wasteland_GRS_SFX.upk']);
+    const sizes = { stadiumFiles: arenas.arenaFiles(temple), placeFiles: arenas.arenaFiles(pitched), placeHolders: new Set(),
+      stadiumHolders: new Set(['chn_stadium_p.upk', 'chn_stadium_oob.upk']), stadiumSizes: new Map([['chn_stadium_p.upk', 129], ['chn_stadium_oob.upk', 951]]) };
+    p = arenas.mergePlan(temple, pitched, [temple, pitched], sizes);
+    assert.deepStrictEqual(p.ops.filter((o) => o.side === 'stadium').map((o) => o.from), ['CHN_Stadium_Field.upk', 'CHN_Stadium_OOB.upk']);
+    assert.match(p.note, /did not fit/);
+    // with room for all of it, all of it comes
+    sizes.stadiumSizes = new Map([['chn_stadium_p.upk', 951], ['chn_stadium_oob.upk', 129]]);
+    p = arenas.mergePlan(temple, pitched, [temple, pitched], sizes);
+    assert.deepStrictEqual(p.ops.filter((o) => o.side === 'stadium').map((o) => o.from), ['CHN_Stadium_Field.upk', 'chn_stadium_p.upk']);
   });
 
   test('arenas are scanned from the install with their parts', () => {
@@ -985,6 +999,47 @@ function makeEngine(cooked, running = { value: false }) {
       checked++;
     }
     assert.ok(checked >= 2, `${checked} pairs checked`);
+  }, !real);
+
+  test('the place’s fog starts past the stadium brought in, so the stadium stands in none of it', () => {
+    const keysFile = path.join(process.env.APPDATA || '', 'OpenW', 'keys.txt');
+    if (!fs.existsSync(keysFile)) return;
+    const keys = upk.parseKeys(fs.readFileSync(keysFile, 'utf8'));
+    const backups = path.join(process.env.APPDATA || '', 'OpenW', 'backups');
+    const original = (f) => (fs.existsSync(path.join(backups, f.toLowerCase())) ? path.join(backups, f.toLowerCase()) : path.join(real, f));
+    const open = (f) => { try { return mapbuild.open(fs.readFileSync(original(f)), keys); } catch { return null; } };
+    const fogStarts = (P) => P.t.exports.filter((e) => /HeightFogComponent$/.test(e.cls)).map((e) => {
+      const d = P.obj(e), sd = mapbuild.tagged(P, d).props.find((x) => x.name === 'StartDistance');
+      return sd ? d.readFloatLE(sd.at) : 0;
+    });
+    const reread = (P) => mapbuild.open(mapbuild.repack(P, Buffer.from(upk.DEFAULT_KEYS[0], 'hex')), keys);
+    let checked = 0;
+    // Forbidden Temple's stands in Wasteland (Pitched), whose orange haze starts 8000 from the camera
+    const stadium = ['CHN_Stadium_Field.upk', 'CHN_Stadium_OOB.upk'].map(open), P = open('Wasteland_GRS_P.upk');
+    if (stadium.every(Boolean) && P) {
+      const clear = mapbuild.footprint(stadium);
+      const reach = mapbuild.stadiumReach(clear);
+      assert.ok(reach >= 15000 && reach <= 20000, `reach ${reach}`);
+      assert.ok(fogStarts(P).some((d) => d < reach));
+      const stats = mapbuild.keepSide(P, 'surroundings', { own: mapbuild.footprint([P]), clear, gameplay: true, part: true, lights: true, keepActors: true });
+      assert.strictEqual(stats.fog, 1);
+      const starts = fogStarts(reread(P));
+      assert.ok(starts.length && starts.every((d) => d >= reach), `fog starts at ${starts}`);
+      checked++;
+    }
+    // a small stadium: the fog still never starts on the pitch
+    const park = open('Park_P.upk');
+    if (park) assert.ok(mapbuild.stadiumReach(mapbuild.footprint([park])) >= Math.hypot(4096, 10240));
+    // a fog with no start written (it starts at the camera) gets one in place of a float of the same size
+    const lux = open('UtopiaStadium_Lux_P.upk');
+    if (lux) {
+      const before = fogStarts(lux);
+      assert.ok(before.includes(0), 'Utopia Coliseum (Gilded) has a fog with no start');
+      assert.deepStrictEqual(mapbuild.pushFog(lux, 14000), { moved: before.length, left: 0 });
+      assert.ok(fogStarts(reread(lux)).every((d) => d >= 14000));
+      checked++;
+    }
+    assert.ok(checked >= 1, `${checked} checked`);
   }, !real);
 
   test('a stadium brought into another arena keeps the light baked into it: no lamp of the other arena lights it live', () => {
